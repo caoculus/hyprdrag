@@ -4,14 +4,12 @@
 
 #include <hyprland/src/includes.hpp>
 #include <hyprland/src/version.h>
-#include <chrono>
-#include <format>
 
-#define private public
 #include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/managers/input/InputManager.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/managers/EventManager.hpp>
-#undef private
+#include <hyprland/src/managers/input/InputManager.hpp>
 
 #include "globals.hpp"
 
@@ -21,8 +19,8 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 }
 
 // Callback storage
-static SP<HOOK_CALLBACK_FN> mouseMoveCallback = nullptr;
-static SP<HOOK_CALLBACK_FN> mouseButtonCallback = nullptr;
+static CHyprSignalListener mouseMoveCallback = nullptr;
+static CHyprSignalListener mouseButtonCallback = nullptr;
 
 // State tracking variables
 static bool wasCurrentlyDragging = false;
@@ -74,40 +72,23 @@ static void handleDragEnd() {
     lastDraggedWindow = nullptr;
 }
 
-void onMouseMove(void* self, SCallbackInfo& info, std::any param) {
-    const auto dragMode = g_pInputManager->m_dragMode;
+void onMouseMove(Vector2D coords, Event::SCallbackInfo &info) {
+    const auto dragMode = g_layoutManager->dragController()->mode();
     const bool isMoving = dragMode == MBIND_MOVE;
-    bool isCurrentlyDragging = !g_pInputManager->m_currentlyDraggedWindow.expired();
-
-    auto currentDraggedWindow = g_pInputManager->m_currentlyDraggedWindow.lock();
+    const auto currentDragTarget = g_layoutManager->dragController()->target();
+    const bool isCurrentlyDragging = currentDragTarget != nullptr;
 
     if (isCurrentlyDragging && !wasCurrentlyDragging) { // Drag started
         wasMoving = isMoving;
-
-        if (currentDraggedWindow) {
-            lastDraggedWindow = currentDraggedWindow;
-            handleDragEvent(currentDraggedWindow, isMoving, true);
+        if (const auto w = currentDragTarget->window()) {
+            lastDraggedWindow = w;
+            handleDragEvent(w, isMoving, true);
         }
     } else if (!isCurrentlyDragging && wasCurrentlyDragging) { // Drag ended
         handleDragEnd();
     }
 
     wasCurrentlyDragging = isCurrentlyDragging;
-}
-
-void onMouseButton(void* self, SCallbackInfo& info, std::any param) {
-    auto event = std::any_cast<IPointer::SButtonEvent>(param);
-
-    // Only care about button releases
-    if (event.state != WL_POINTER_BUTTON_STATE_RELEASED) {
-        return;
-    }
-
-    // Check if we were dragging and now we're not
-    if (wasCurrentlyDragging && g_pInputManager->m_currentlyDraggedWindow.expired()) {
-        handleDragEnd();
-        wasCurrentlyDragging = false;
-    }
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
@@ -121,7 +102,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     }
 
     // Register mouse move callback instead of drag callbacks
-    mouseMoveCallback = HyprlandAPI::registerCallbackDynamic(PHANDLE, "mouseMove", onMouseMove);
+    mouseMoveCallback =
+        Event::bus()->m_events.input.mouse.move.listen(onMouseMove);
 
     return {"hyprdrag", "Window move/resize interaction plugin", "yz778", "0.1.3"};
 }
