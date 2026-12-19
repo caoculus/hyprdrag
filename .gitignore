@@ -1,4 +1,5 @@
 build/
 *.so
+.direnv
 .cache
 compile_commands.json
